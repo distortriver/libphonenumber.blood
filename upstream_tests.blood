@@ -1,0 +1,554 @@
+// Ported from java/libphonenumber/test/com/google/i18n/phonenumbers/PhoneNumberUtilTest.java of
+// libphonenumber v9.0.46: the cases for what this package offers. Like the original they run on
+// upstream's made-up testing metadata, through the functions behind the public ones.
+//
+// Copyright (C) 2009 The Libphonenumber Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+namespace phonenumber
+
+priv const DB: str = TESTING_METADATA
+
+priv fn num(country_code: u64, national_number: u64) -> Number { Number { country_code, national_number } }
+
+priv fn num_zeros(country_code: u64, leading_zeros: u64, national_number: u64) -> Number {
+    Number { country_code, national_number, leading_zeros }
+}
+
+priv fn num_ext(country_code: u64, national_number: u64, extension: str) -> Number {
+    Number { country_code, national_number, extension: extension.clone() }
+}
+
+/// Checks what `text` is read as: `+code number`, then `x` and the extension, or the error.
+priv fn reads(region_code: str, text: str, want: str) needs { std.test.Asserts } {
+    let got = match try parse_in(DB, text, region_code) {
+        .Ok(n) => {
+            let extension = if n.extension.is_empty() { "" } else { " x${n.extension}" }
+            "+${n.country_code} ${n.national_significant_number()}$extension"
+        }
+        .Err(error) => std.text.show(error)
+    }
+    std.test.assert_eq("$region_code: $text", got, want)
+}
+
+priv fn formats(n: Number, national: str, international: str) needs { std.test.Asserts } {
+    std.test.assert_eq("national", format_in(DB, n, .National), national)
+    std.test.assert_eq("international", format_in(DB, n, .International), international)
+}
+
+priv fn matches(a: str, b: str, want: str) needs { std.test.Asserts } {
+    let got = match try match_texts_in(DB, a, b) {
+        .Ok(found) => std.text.show(found)
+        .Err(error) => std.text.show(error)
+    }
+    std.test.assert_eq("$a and $b", got, want)
+}
+
+priv fn lengths(n: Number, kinds: Vec<Option<Kind>>, want: Possibility) needs { std.test.Asserts } {
+    for kind in kinds {
+        std.test.assert_eq("${n.national_number} as ${std.text.show(kind)}", possibility_in(DB, n, kind), want)
+    }
+}
+
+priv fn code_points(text: str) -> Vec<u32> {
+    let found: Vec<u32> = []
+    for c in text.chars() {
+        let scalar: u32 = c
+        found.push(scalar)
+    }
+    found
+}
+
+test "upstream: national significant number" {
+    assert num(1, 6502530000).national_significant_number() == "6502530000"
+    assert num(39, 345678901).national_significant_number() == "345678901"
+    assert num_zeros(39, 1, 236618300).national_significant_number() == "0236618300"
+    assert num(800, 12345678).national_significant_number() == "12345678"
+    assert num_zeros(1, 2, 650).national_significant_number() == "00650"
+}
+
+test "upstream: example numbers" {
+    assert example_in(DB, "DE", .FixedLine) == .Some(num(49, 30123456))
+    assert example_in(DB, "DE", .FixedLineOrMobile) == .Some(num(49, 30123456))
+    assert example_in(DB, "US", .FixedLine) is .Some(_)
+    assert example_in(DB, "US", .Mobile) is .Some(_)
+    assert example_in(DB, "US", .Voicemail) is .None
+    assert example_in(DB, "CS", .Mobile) is .None
+    assert example_in(DB, "001", .TollFree) is .None
+    assert example_non_geographic_in(DB, 800) == .Some(num(800, 12345678))
+    assert example_non_geographic_in(DB, 979) == .Some(num(979, 123456789))
+}
+
+test "upstream: normalising digits and letters" {
+    assert normalize(code_points("034-56&+#2\u{ad}34")) == "03456234"
+    assert normalize(code_points("034-I-am-HUNGRY")) == "034426486479"
+    assert normalize(code_points("\u{ff12}5\u{665}")) == "255"
+    assert normalize(code_points("\u{6f5}2\u{6f0}")) == "520"
+}
+
+test "upstream: formatting by country" {
+    formats(num(1, 6502530000), "650 253 0000", "+1 650 253 0000")
+    formats(num(1, 8002530000), "800 253 0000", "+1 800 253 0000")
+    formats(num(1, 9002530000), "900 253 0000", "+1 900 253 0000")
+    assert format_in(DB, num(1, 9002530000), .Rfc3966) == "tel:+1-900-253-0000"
+    assert format_in(DB, num(1, 0), .National) == "0"
+    formats(num(1, 2423651234), "242 365 1234", "+1 242 365 1234")
+    formats(num(44, 2070313000), "(020) 7031 3000", "+44 20 7031 3000")
+    formats(num(44, 7912345678), "(07912) 345 678", "+44 7912 345 678")
+    formats(num(49, 301234), "030/1234", "+49 30/1234")
+    assert format_in(DB, num(49, 301234), .Rfc3966) == "tel:+49-30-1234"
+    formats(num(49, 291123), "0291 123", "+49 291 123")
+    formats(num(49, 29112345678), "0291 12345678", "+49 291 12345678")
+    formats(num(49, 912312345), "09123 12345", "+49 9123 12345")
+    formats(num(49, 80212345), "08021 2345", "+49 8021 2345")
+    formats(num(49, 1234), "1234", "+49 1234")
+    assert format_in(DB, num(49, 41341234), .National) == "04134 1234"
+    formats(num_zeros(39, 1, 236618300), "02 3661 8300", "+39 02 3661 8300")
+    formats(num(39, 345678901), "345 678 901", "+39 345 678 901")
+    formats(num(61, 236618300), "02 3661 8300", "+61 2 3661 8300")
+    formats(num(61, 1800123456), "1800 123 456", "+61 1800 123 456")
+    formats(num(54, 1187654321), "011 8765-4321", "+54 11 8765-4321")
+    formats(num(54, 91187654321), "011 15 8765-4321", "+54 9 11 8765 4321")
+    formats(num(52, 12345678900), "045 234 567 8900", "+52 1 234 567 8900")
+    formats(num(52, 15512345678), "045 55 1234 5678", "+52 1 55 1234 5678")
+    formats(num(52, 3312345678), "01 33 1234 5678", "+52 33 1234 5678")
+    formats(num(52, 8211234567), "01 821 123 4567", "+52 821 123 4567")
+    // A country without formats.
+    formats(num(376, 12345), "12345", "+376 12345")
+}
+
+test "upstream: E.164" {
+    assert format_in(DB, num(1, 6502530000), .E164) == "+16502530000"
+    assert format_in(DB, num(49, 30123456), .E164) == "+4930123456"
+    assert format_in(DB, num(800, 12345678), .E164) == "+80012345678"
+    assert format_in(DB, num_zeros(39, 1, 236618300), .E164) == "+390236618300"
+    assert format_in(DB, num_zeros(61, 2, 0), .E164) == "+61000"
+    assert format_in(DB, num(2, 12345), .E164) == "+212345"
+}
+
+test "upstream: formatting extensions" {
+    assert format_in(DB, num_ext(64, 33316005, "1234"), .National) == "03-331 6005 ext. 1234"
+    assert format_in(DB, num_ext(64, 33316005, "1234"), .Rfc3966) == "tel:+64-3-331-6005;ext=1234"
+    assert format_in(DB, num_ext(1, 6502530000, "4567"), .National) == "650 253 0000 extn. 4567"
+}
+
+test "upstream: number types" {
+    for n in [
+        num(1, 9002530000), num(39, 892123), num(44, 9187654321), num(49, 9001654321), num(49, 90091234567),
+        num(979, 123456789),
+    ] { assert kind_in(DB, n) == .Some(.PremiumRate) }
+    for n in [num(1, 8881234567), num(39, 803123), num(44, 8012345678), num(49, 8001234567), num(800, 12345678)] {
+        assert kind_in(DB, n) == .Some(.TollFree)
+    }
+    for n in [
+        num(1, 2423570000), num(44, 7912345678), num(39, 345678901), num(54, 91187654321), num(49, 15123456789),
+    ] { assert kind_in(DB, n) == .Some(.Mobile) }
+    for n in [num(1, 2423651234), num_zeros(39, 1, 236618300), num(44, 2070313000), num(49, 30123456)] {
+        assert kind_in(DB, n) == .Some(.FixedLine)
+    }
+    assert kind_in(DB, num(1, 6502530000)) == .Some(.FixedLineOrMobile)
+    assert kind_in(DB, num(54, 1987654321)) == .Some(.FixedLineOrMobile)
+    assert kind_in(DB, num(44, 8431231234)) == .Some(.SharedCost)
+    assert kind_in(DB, num(44, 5631231234)) == .Some(.Voip)
+    assert kind_in(DB, num(44, 7031231234)) == .Some(.PersonalNumber)
+}
+
+test "upstream: valid and invalid numbers" {
+    // A number is valid when it has a type.
+    for n in [
+        num(1, 6502530000), num_zeros(39, 1, 236618300), num(44, 7912345678), num(800, 12345678),
+        num(979, 123456789), num(64, 21387835),
+    ] { assert kind_in(DB, n) is .Some(_) }
+    for n in [
+        num(1, 2530000), num_zeros(39, 1, 23661830000), num(44, 791234567), num(49, 1234), num(64, 3316005),
+        num(3923, 2366), num(0, 2366), num(800, 123456789), num(376, 12345), num(2, 12345), num(1, 2421232345),
+    ] { assert kind_in(DB, n) is .None }
+}
+
+test "upstream: valid for a region" {
+    assert is_valid_for_in(DB, num(1, 2423651234), "BS")
+    assert !is_valid_for_in(DB, num(1, 2423651234), "US")
+    assert is_valid_for_in(DB, num(262, 262123456), "RE")
+    assert !is_valid_for_in(DB, num(262, 262123456), "YT")
+    assert is_valid_for_in(DB, num(262, 269601234), "YT")
+    assert !is_valid_for_in(DB, num(262, 269601234), "RE")
+    assert !is_valid_for_in(DB, num(262, 269123456), "YT")
+    assert !is_valid_for_in(DB, num(262, 269123456), "RE")
+    assert region_code_in(DB, num(262, 269123456)) == .Some("YT")
+    assert is_valid_for_in(DB, num(262, 800123456), "YT")
+    assert is_valid_for_in(DB, num(262, 800123456), "RE")
+    assert is_valid_for_in(DB, num(800, 12345678), "001")
+    assert !is_valid_for_in(DB, num(800, 12345678), "US")
+    assert !is_valid_for_in(DB, num(800, 12345678), "ZZ")
+    assert !is_valid_for_in(DB, num(3923, 2366), "001")
+    assert !is_valid_for_in(DB, num(0, 2366), "ZZ")
+}
+
+test "upstream: region of a number" {
+    assert region_code_in(DB, num(1, 2423651234)) == .Some("BS")
+    assert region_code_in(DB, num(1, 6502530000)) == .Some("US")
+    assert region_code_in(DB, num(44, 7912345678)) == .Some("GB")
+    assert region_code_in(DB, num(800, 12345678)) == .Some("001")
+    assert region_code_in(DB, num(979, 123456789)) == .Some("001")
+}
+
+test "upstream: possible lengths" {
+    lengths(num(1, 6502530000), [.None], .Possible)
+    lengths(num(1, 2530000), [.None], .PossibleLocalOnly)
+    lengths(num(1, 65025300001), [.None], .TooLong)
+    lengths(num(0, 2530000), [.None], .InvalidCountryCode)
+    lengths(num(1, 253000), [.None], .TooShort)
+    lengths(num(65, 1234567890), [.None], .Possible)
+    lengths(num(44, 2070313000), [.None], .Possible)
+    lengths(num(44, 300), [.None], .TooShort)
+    lengths(num(800, 12345678), [.None], .Possible)
+    lengths(num(800, 123456789), [.None], .TooLong)
+}
+
+test "upstream: possible lengths by type" {
+    lengths(num(54, 12345), [.None, .Some(.FixedLine)], .TooShort)
+    lengths(num(54, 123456), [.None, .Some(.FixedLine)], .Possible)
+    lengths(num(54, 123456), [.Some(.Mobile), .Some(.TollFree)], .TooShort)
+    lengths(num(54, 123456789), [.None, .Some(.FixedLine)], .Possible)
+    lengths(num(54, 123456789), [.Some(.Mobile), .Some(.TollFree)], .TooShort)
+    lengths(num(54, 1234567890), [.None, .Some(.FixedLine), .Some(.Mobile), .Some(.TollFree)], .Possible)
+    lengths(num(54, 12345678901), [.None, .Some(.Mobile)], .Possible)
+    lengths(num(54, 12345678901), [.Some(.FixedLine), .Some(.TollFree)], .TooLong)
+    // Numbers that can be dialled locally only.
+    lengths(num(49, 12), [.None, .Some(.FixedLine)], .PossibleLocalOnly)
+    lengths(num(49, 12), [.Some(.Mobile)], .TooShort)
+    // Brazil has no mobile numbers in the testing metadata.
+    lengths(num(55, 12345678), [.None, .Some(.FixedLine), .Some(.FixedLineOrMobile)], .PossibleLocalOnly)
+    lengths(num(55, 1234567890), [.None, .Some(.FixedLine)], .Possible)
+    lengths(num(55, 12345678), [.Some(.Mobile)], .InvalidLength)
+    lengths(num(55, 1234567), [.Some(.Mobile)], .InvalidLength)
+    lengths(num(55, 1234567), [.Some(.FixedLine), .Some(.FixedLineOrMobile)], .TooShort)
+    lengths(num(882, 1234567), [.Some(.Mobile), .Some(.FixedLineOrMobile)], .TooShort)
+    lengths(num(882, 1234567), [.Some(.FixedLine)], .InvalidLength)
+    lengths(num(979, 123456789), [.Some(.Mobile), .Some(.FixedLine), .Some(.FixedLineOrMobile)], .InvalidLength)
+    lengths(num(979, 123456789), [.Some(.PremiumRate)], .Possible)
+    // The lengths of fixed lines and mobiles differ.
+    lengths(num(290, 1234), [.Some(.FixedLine)], .TooShort)
+    lengths(num(290, 1234), [.Some(.Mobile), .Some(.FixedLineOrMobile)], .Possible)
+    lengths(num(290, 12345), [.Some(.FixedLine)], .TooShort)
+    lengths(num(290, 12345), [.Some(.Mobile)], .TooLong)
+    lengths(num(290, 12345), [.Some(.FixedLineOrMobile)], .InvalidLength)
+    lengths(num(290, 123456), [.Some(.FixedLine), .Some(.FixedLineOrMobile)], .Possible)
+    lengths(num(290, 123456), [.Some(.Mobile)], .TooLong)
+    lengths(num(290, 1234567), [.Some(.FixedLine), .Some(.Mobile), .Some(.FixedLineOrMobile)], .TooLong)
+    lengths(num(290, 12345678), [.Some(.TollFree)], .Possible)
+    lengths(num(290, 12345678), [.Some(.FixedLineOrMobile)], .TooLong)
+}
+
+test "upstream: what looks like a number" {
+    for text in ["00", "111", "0800-4-pizza", "0800-4-PIZZA", "1\u{3000}34", "\u{ff08}1\u{ff09}\u{3000}3456789"] {
+        assert is_viable(code_points(text))
+    }
+    assert is_viable(code_points("+1\u{ff09}\u{3000}3456789"))
+    for text in ["1", "1+1+1", "80+0", "08-PIZZA", "8-PIZZA", "12. March", "1\u{3000}3+4"] {
+        assert !is_viable(code_points(text))
+    }
+}
+
+test "upstream: finding the number in a text" {
+    let cases = [
+        ("Tel:0800-345-600", "0800-345-600"), ("Tel:0800 FOR PIZZA", "0800 FOR PIZZA"),
+        ("Tel:+800-345-600", "+800-345-600"), ("０２３", "０２３"), ("Num-１２３", "１２３"), ("Num-....", ""),
+        ("(650) 253-0000", "650) 253-0000"), ("(650) 253-0000..- ..", "650) 253-0000"),
+        ("(650) 253-0000.", "650) 253-0000"), ("(650) 253-0000\u{200f}", "650) 253-0000"),
+    ]
+    for c in cases { assert possible_number(code_points(c.0)).to_vec() == code_points(c.1) }
+}
+
+test "upstream: stripping a national prefix" {
+    // Records with a prefix, a replacement for it and the pattern of all numbers.
+    let plain = r"ZZ;;34;;;;!!!\d{4,8}"
+    assert strip_national_prefix(plain, "34356778") == "356778"
+    assert strip_national_prefix(plain, "356778") == "356778"
+    assert strip_national_prefix(r"ZZ;;;;;;!!!\d{4,8}", "356778") == "356778"
+    // The rest would not fit any more.
+    assert strip_national_prefix(r"ZZ;;3;;;;!!!\d{4,8}", "3123") == "3123"
+    // A carrier code goes too.
+    assert strip_national_prefix(r"ZZ;;0(81)?;;;;!!!\d{4,8}", "08122123456") == "22123456"
+    assert strip_national_prefix(r"ZZ;;0(\d{2});5$15;;;!!!\d{4,8}", "031123") == "5315123"
+}
+
+test "upstream: splitting off the country calling code" {
+    let cases: Vec<(str, u64, str)> = [
+        ("011112-3456789", 1, "123456789"), ("+6423456789", 64, "23456789"), ("+80012345678", 800, "12345678"),
+        ("2345-6789", 0, "23456789"), ("(1 610) 619 4466", 1, "6106194466"), ("(1 610) 619 446", 0, "1610619446"),
+        ("(1 610) 619", 0, "1610619"),
+    ]
+    let home = find_region(DB, "US")
+    for c in cases {
+        let split = split_country_code(DB, code_points(c.0), home)?
+        assert split.country_code == c.1 && split.rest == c.2
+    }
+    assert (try split_country_code(DB, code_points("0119991123456789"), home)).err() == .Some(.InvalidCountryCode)
+}
+
+test "upstream: parsing national numbers" {
+    let nz = "+64 33316005"
+    for text in [
+        "033316005", "33316005", "03-331 6005", "03 331 6005", "tel:03-331-6005;phone-context=+64",
+        "tel:331-6005;phone-context=+64-3", "My number is tel:03-331-6005;phone-context=+64",
+        "tel:03-331-6005;phone-context=+64;a=%A1", "tel:03-331-6005;isub=12345;phone-context=+64",
+        "tel:+64-3-331-6005;isub=12345", "03-331-6005;phone-context=+64", "0064 3 331 6005", "+0064 3 331 6005",
+        "+ 00 64 3 331 6005",
+    ] { reads("NZ", text, nz) }
+    for text in ["tel:331-6005;phone-context=+64-3", "01164 3 331 6005", "+64 3 331 6005", "+01164 3 331 6005"] {
+        reads("US", text, nz)
+    }
+    reads("NZ", "64(0)64123456", "+64 64123456")
+    reads("DE", "301/23456", "+49 30123456")
+    reads("US", "123-456-7890", "+1 1234567890")
+    reads("JP", "+81 *2345", "+81 2345")
+    reads("NZ", "12", "+64 12")
+    reads("GB", "0123456", "+44 0123456")
+}
+
+test "upstream: parsing letters" {
+    reads("NZ", "0800 DDA 005", "+64 800332005")
+    for text in ["0900 DDA 6005", "0900 332 6005a", "0900 332 600a5", "0900 332 600A5", "0900 a332 600A5"] {
+        reads("NZ", text, "+64 9003326005")
+    }
+}
+
+test "upstream: parsing hostile text" {
+    let pluses: str = ""
+    for _ in 0..6000 { pluses.push("+") }
+    reads("US", "${pluses}12222-33-244 extensioB 343+", "Error.TooLong")
+    let digits: str = ""
+    for _ in 0..350 { digits.push("200") }
+    reads("US", "$digits extensiOB 345", "Error.TooLong")
+}
+
+test "upstream: parsing with a phone context" {
+    for context in [
+        "www.google.com", "ex--ample.domain.com", "example.c1", "example.b2b", "sub.example.a1-b2", "example.xn--p1ai",
+        "a.b", "www.google.com.",
+    ] { reads("US", "tel:253-0000;phone-context=$context", "+1 2530000") }
+    reads("US", "tel:253-0000;isub=12345;phone-context=www.google.com", "+1 2530000")
+    reads("US", "tel:2530000;isub=12345;phone-context=1234.com", "+1 2530000")
+    let evil: str = ""
+    for _ in 0..25 { evil.push("aa.") }
+    evil.push("aa!")
+    for context in ["example.123", "example.1a", "example.-c1", "example.c1-", evil] {
+        reads("US", "tel:253-0000;phone-context=$context", "Error.NotANumber")
+    }
+    for context in ["a.b.c", "ab-cd.ef", "a--b.c", "example.com."] { assert is_domain_name(code_points(context)) }
+    for context in ["aa.bb-", "aa..bb", "-aa.bb", "a-.b"] { assert !is_domain_name(code_points(context)) }
+    reads("ZZ", "tel:033316005;phone-context=+64", "+64 33316005")
+    reads("ZZ", "tel:033316005;phone-context=+64;{this isn't part of phone-context anymore!}", "+64 33316005")
+    reads("ZZ", "tel:033316005;phone-context=+64-3", "+64 3033316005")
+    reads("ZZ", "tel:033316005;phone-context=+(555)", "+55 5033316005")
+    reads("ZZ", "tel:033316005;phone-context=+-1-2.3()", "+1 23033316005")
+    for context in ["abc.nz", "www.PHONE-numb3r.com", "a", "3phone.J.", "a--z"] {
+        reads("NZ", "tel:033316005;phone-context=$context", "+64 33316005")
+    }
+    for context in ["", "+", "64", "++64", "+abc", ".", "3phone", "a-.nz", "a{b}c"] {
+        reads("ZZ", "tel:033316005;phone-context=$context", "Error.NotANumber")
+    }
+}
+
+test "upstream: parsing international prefixes" {
+    let us = "+1 6502530000"
+    reads("NZ", "+1 (650) 253-0000", us)
+    reads("US", "011 800 1234 5678", "+800 12345678")
+    reads("US", "1-650-253-0000", us)
+    for text in ["0011-650-253-0000", "0081-650-253-0000", "0191-650-253-0000"] { reads("SG", text, us) }
+    reads("PL", "0~01-650-253-0000", us)
+    reads("PL", "++1 (650) 253-0000", us)
+}
+
+test "upstream: parsing characters outside ASCII" {
+    let us = "+1 6502530000"
+    reads("SG", "\u{ff0b}1 (650) 253-0000", us)
+    reads("US", "1 (650) 253\u{ad}-0000", us)
+    reads("SG", "\u{ff0b}１\u{3000}\u{ff08}６５０\u{ff09}\u{3000}２５３\u{ff0d}００００", us)
+    reads("SG", "\u{ff0b}１\u{3000}\u{ff08}６５０\u{ff09}\u{3000}２５３\u{30fc}００００", us)
+    reads("US", "\u{1811} \u{1816}\u{1815}\u{1810} \u{1812}\u{1815}\u{1813} \u{1810}\u{1810}\u{1810}\u{1810}", us)
+}
+
+test "upstream: parsing leading zeros" {
+    reads("NZ", "+39 02-36618 300", "+39 0236618300")
+    reads("IT", "02-36618 300", "+39 0236618300")
+    reads("IT", "345 678 901", "+39 345678901")
+    reads("AU", "011", "+61 011")
+    reads("AU", "001", "+61 001")
+    assert parse_in(DB, "000", "AU")? == num_zeros(61, 2, 0)
+    assert parse_in(DB, "0000", "AU")? == num_zeros(61, 3, 0)
+}
+
+test "upstream: parsing Argentinian and Mexican numbers" {
+    let cases = [
+        ("+54 9 343 555 1212", "+54 93435551212"), ("0343 15 555 1212", "+54 93435551212"),
+        ("+54 9 3715 65 4320", "+54 93715654320"), ("03715 15 65 4320", "+54 93715654320"),
+        ("911 876 54321", "+54 91187654321"), ("+54 11 8765 4321", "+54 1187654321"),
+        ("011 8765 4321", "+54 1187654321"), ("+54 3715 65 4321", "+54 3715654321"),
+        ("03715 65 4321", "+54 3715654321"), ("+54 23 1234 0000", "+54 2312340000"),
+        ("023 1234 0000", "+54 2312340000"), ("01187654321", "+54 1187654321"),
+        ("(0) 1187654321", "+54 1187654321"), ("0 1187654321", "+54 1187654321"),
+        ("(0xx) 1187654321", "+54 1187654321"),
+    ]
+    for c in cases { reads("AR", c.0, c.1) }
+    reads("US", "011xx5481429712", "+54 81429712")
+    for text in ["+52 (449)978-0001", "01 (449)978-0001", "(449)978-0001"] { reads("MX", text, "+52 4499780001") }
+    for text in ["+52 1 33 1234-5678", "044 (33) 1234-5678", "045 33 1234-5678"] {
+        reads("MX", text, "+52 13312345678")
+    }
+}
+
+test "upstream: parsing what is not a number" {
+    for text in ["This is not a phone number", "1 Still not a number", "1 MICROSOFT", "12 MICROSOFT"] {
+        reads("NZ", text, "Error.NotANumber")
+    }
+    reads("GB", "01495 72553301873 810104", "Error.TooLong")
+    for text in ["+---", "+***", "+*******91"] { reads("DE", text, "Error.NotANumber") }
+    reads("DE", "+49 0", "Error.TooShort")
+    reads("NZ", "+210 3456 56789", "Error.InvalidCountryCode")
+    reads("NZ", "+ 00 210 3 331 6005", "Error.InvalidCountryCode")
+    for region_code in ["ZZ", "CS", ""] { reads(region_code, "123 456 7890", "Error.InvalidCountryCode") }
+    reads("GB", "0044------", "Error.TooShortAfterInternationalPrefix")
+    reads("GB", "0044", "Error.TooShortAfterInternationalPrefix")
+    reads("US", "011", "Error.TooShortAfterInternationalPrefix")
+    reads("US", "0119", "Error.TooShortAfterInternationalPrefix")
+    reads("ZZ", "", "Error.NotANumber")
+    reads("US", "", "Error.NotANumber")
+    reads("ZZ", "tel:555-1234;phone-context=www.google.com", "Error.InvalidCountryCode")
+    reads("ZZ", "tel:555-1234;phone-context=1-331", "Error.NotANumber")
+    reads("ZZ", ";phone-context=", "Error.NotANumber")
+}
+
+test "upstream: parsing a plus without a region" {
+    for text in [
+        "+64 3 331 6005", "\u{ff0b}64 3 331 6005", "Tel: +64 3 331 6005", "tel:03-331-6005;phone-context=+64",
+        "  tel:03-331-6005;phone-context=+64", "tel:03-331-6005;isub=12345;phone-context=+64",
+    ] { reads("ZZ", text, "+64 33316005") }
+    reads("", "+800 1234 5678", "+800 12345678")
+    reads("", "+979 123 456 789", "+979 123456789")
+}
+
+test "upstream: a national prefix stays when the rest is too short" {
+    reads("BY", "8123", "+375 8123")
+    reads("BY", "81234", "+375 81234")
+    reads("BY", "812345", "+375 812345")
+    reads("BY", "8123456", "+375 123456")
+}
+
+test "upstream: parsing extensions" {
+    for text in ["03 331 6005 ext 3456", "03-3316005x3456", "03-3316005 int.3456", "03 3316005 #3456"] {
+        reads("NZ", text, "+64 33316005 x3456")
+    }
+    // No extension, although there is an x.
+    for text in ["1800 six-flags", "1800 SIX FLAGS", "(1800) 7493.5247"] { reads("US", text, "+1 80074935247") }
+    reads("PL", "0~0 1800 7493 5247", "+1 80074935247")
+    reads("PL", "0~0 1800 7493 5247 ~1234", "+1 80074935247 x1234")
+    reads("NZ", "+44 2034567890x456", "+44 2034567890 x456")
+    for text in [
+        "+44 2034567890x456", "+44 2034567890 x456", "+44 2034567890 X456", "+44 2034567890 X 456",
+        "+44 2034567890 X  456", "+44 2034567890 x 456  ", "+44 2034567890  X 456", "+44-2034567890;ext=456",
+        "+442034567890ｅｘｔｎ456", "+442034567890ｘｔｎ456", "+442034567890ｘｔ456",
+    ] { reads("GB", text, "+44 2034567890 x456") }
+    reads("ZZ", "tel:2034567890;ext=456;phone-context=+44", "+44 2034567890 x456")
+    for text in [
+        "x 7246433", ", ext 7246433", "; 7246433", ";7246433", ",extension 7246433", ",extensi\u{f3}n 7246433",
+        ",extensio\u{301}n 7246433", ", 7246433", "ext: 7246433",
+    ] { reads("US", "(800) 901-3355 $text", "+1 8009013355 x7246433") }
+    for text in [", доб. 100", " доб. 100", ", доб 100", " доб 100", "доб100", ", ДОБ. 100"] {
+        reads("RU", "8 (423) 202-25-11$text", "+7 4232022511 x100")
+    }
+    // Of two extensions the first counts.
+    for text in ["x508/x1234", "x508/ x1234", r"x508\x1234"] { reads("US", "(212)123-1234 $text", "+1 2121231234 x508") }
+    reads("US", "+1 (645) 123 1234-910#", "+1 6451231234 x910")
+    reads("US", "+1 (645) 123 1234 ext. 910#", "+1 6451231234 x910")
+}
+
+test "upstream: how long an extension may be" {
+    let twenty = "12345678901234567890"
+    reads("NZ", "tel:+6433316005;ext=0", "+64 33316005 x0")
+    reads("NZ", "tel:+6433316005;ext=01234567890123456789", "+64 33316005 x01234567890123456789")
+    reads("NZ", "tel:+6433316005;ext=012345678901234567890", "Error.NotANumber")
+    reads("NZ", "03 3316005ext:1", "+64 33316005 x1")
+    for label in [" xtn:", " extension\t", " xtensio:", "extension.", " доб:"] {
+        reads("NZ", "03 3316005$label$twenty", "+64 33316005 x$twenty")
+    }
+    reads("NZ", "03 3316005 xtensi\u{f3}n, $twenty#", "+64 33316005 x$twenty")
+    reads("NZ", "03 3316005 extension ${twenty}1", "Error.TooLong")
+    reads("US", "+12679000000,,123456789012345#", "+1 2679000000 x123456789012345")
+    reads("US", "+12679000000;123456789012345#", "+1 2679000000 x123456789012345")
+    reads("GB", "+442034000000,,123456789#", "+44 2034000000 x123456789")
+    reads("US", "+12679000000,,1234567890123456#", "Error.NotANumber")
+    for text in ["x 123456789", "x. 123456789", "#123456789#", "~ 123456789"] {
+        reads("NZ", "03 3316005 $text", "+64 33316005 x123456789")
+    }
+    reads("NZ", "03 3316005 ~ 1234567890", "Error.TooLong")
+    reads("US", "+1123-456-7890 666666#", "+1 1234567890 x666666")
+    reads("US", "+11234567890-6#", "+1 1234567890 x6")
+    reads("US", "+1123-456-7890 7777777#", "Error.NotANumber")
+}
+
+test "upstream: exact matches" {
+    let cases = [
+        ("+64 3 331 6005", "+64 03 331 6005"), ("+800 1234 5678", "+80012345678"),
+        ("+64 03 331-6005", "+64 03331 6005"), ("+643 331-6005", "+64033316005"), ("+643 331-6005", "+6433316005"),
+        ("+64 3 331-6005", "+6433316005"), ("+64 3 331-6005", "tel:+64-3-331-6005;isub=123"),
+        ("+1800 siX-Flags", "+1 800 7493 5247"), ("+64 3 331-6005 extn 1234", "+6433316005#1234"),
+        ("+64 3 331-6005 ext. 1234", "+6433316005;1234"),
+        ("+7 423 202-25-11 ext 100", "+7 4232022511 доб. 100"),
+    ]
+    for c in cases { matches(c.0, c.1, "Match.Exact") }
+    assert match_text_in(DB, num(64, 33316005), "+6403 331 6005")? == .Exact
+    assert match_text_in(DB, num_ext(64, 33316005, "3456"), "+643 331 6005 ext 3456")? == .Exact
+    assert num(64, 33316005).match_number(num(64, 33316005)) == .Exact
+}
+
+test "upstream: no match" {
+    let cases = [
+        ("03 331 6005", "03 331 6006"), ("+800 1234 5678", "+1 800 1234 5678"), ("+64 3 331-6005", "+16433316005"),
+        ("+64 3 331-6005", "+6133316005"), ("+64 3 331-6005 extn 1234", "0116433316005#1235"),
+        ("+64 3 331-6005 extn 1234", "tel:+64-3-331-6005;ext=1235"), ("+64 3 331-6005 ext.1235", "3 331 6005#1234"),
+    ]
+    for c in cases { matches(c.0, c.1, "Match.None") }
+    let bad = [("4", "3 331 6043"), ("+43", "+64 3 331 6005"), ("+43", "64 3 331 6005"), ("Dog", "64 3 331 6005")]
+    for c in bad { matches(c.0, c.1, "Error.NotANumber") }
+}
+
+test "upstream: matches without a country calling code" {
+    let cases = [
+        ("+64 3 331-6005", "03 331 6005"), ("+64 3 331-6005", "tel:03-331-6005;isub=1234;phone-context=abc.nz"),
+        ("+1 650-253 0000", "1 650 253 0000"), ("1 650-253 0000", "1 650 253 0000"),
+        ("1 650-253 0000", "+1 650 253 0000"),
+    ]
+    for c in cases { matches(c.0, c.1, "Match.Nsn") }
+    assert match_text_in(DB, num(64, 33316005), "03 331 6005")? == .Nsn
+    assert match_text_in(DB, num(64, 33316005), "(64-3) 331 6005")? == .Nsn
+    assert match_text_in(DB, num(1, 6502530000), "1-650-253-0000")? == .Nsn
+    assert match_text_in(DB, num(1, 6502530000), "6502530000")? == .Nsn
+    assert match_text_in(DB, num(41, 6502530000), "1-650-253-0000")? == .ShortNsn
+}
+
+test "upstream: short matches" {
+    let cases = [
+        ("+64 3 331-6005", "331 6005"), ("+64 3 331-6005", "tel:331-6005;phone-context=abc.nz"),
+        ("+64 3 331-6005", "tel:331-6005;isub=1234;phone-context=abc.nz"),
+        ("+64 3 331-6005", "tel:331-6005;isub=1234;phone-context=abc.nz;a=%A1"), ("3 331-6005", "03 331 6005"),
+        ("3 331-6005", "331 6005"), ("3 331-6005", "tel:331-6005;phone-context=abc.nz"),
+        ("3 331-6005", "+64 331 6005"), ("03 331-6005", "331 6005"), ("1 234 345 6789", "345 6789"),
+        ("+1 (234) 345 6789", "345 6789"), ("+64 3 331-6005", "3 331 6005#1234"),
+    ]
+    for c in cases { matches(c.0, c.1, "Match.ShortNsn") }
+    assert num_zeros(64, 1, 33316005).match_number(num_zeros(64, 2, 33316005)) == .ShortNsn
+    assert num_zeros(39, 1, 1234).match_number(num(39, 1234)) == .ShortNsn
+    assert num_ext(39, 1234, "1234").match_number(num(39, 1234)) == .ShortNsn
+}

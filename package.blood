@@ -1,0 +1,6 @@
+/// Parses, validates and formats phone numbers of every country: a port of libphonenumber.
+Package {
+    name: "phonenumber"
+    version: "0.1.0"
+    caps: []
+}

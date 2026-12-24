@@ -1,0 +1,94 @@
+namespace phonenumber
+
+// The metadata is one ASCII constant that is read in place, so nothing is built at start-up and a
+// lookup touches only the region it needs. It has two parts:
+//
+//     US  001 003810          one line of 15 bytes per region: id, calling code, record offset
+//     US;011;1;;;;7a!...      one record per region, in the same order
+//
+// Regions are ordered by calling code, with the main region of a shared code first. Calling codes
+// that belong to no country have the id 001. The fields of a record end in `;`:
+//
+//     0 id             1 international prefix (pattern)   2 national prefix (pattern)
+//     3 replacement for a national prefix                 4 leading digits (pattern)
+//     5 extension prefix, blank for " ext. "              6 all numbers
+//     7..16 one field per type, in the order of `KINDS`; blank when the region has none
+//     17.. one field per number format
+//
+// Fields 6 to 16 are `lengths!local-only lengths!example!pattern`, where a length is one character
+// from 1 to 9 and a to h (17). A format is `pattern!leading digits!national!international`, where
+// the last part is blank when it equals the national one, and NA when there is none.
+//
+// Functions take the table as `db` so that the tests can run on upstream's testing metadata.
+
+priv const INTERNATIONAL_PREFIX: u64 = 1
+priv const NATIONAL_PREFIX: u64 = 2
+priv const NATIONAL_PREFIX_REPLACEMENT: u64 = 3
+priv const LEADING_DIGITS: u64 = 4
+priv const EXTENSION_PREFIX: u64 = 5
+priv const GENERAL: u64 = 6
+priv const FORMATS: u64 = 17
+
+priv const INDEX_LINE: u64 = 15
+
+priv fn region_count(db: str) -> u64 { decimal(db[8..14]) / INDEX_LINE }
+
+priv fn region_id(db: str, row: u64) -> str {
+    let at = row * INDEX_LINE
+    if db.byte(at + 2) == ' ' { db[at..at + 2].clone() } else { db[at..at + 3].clone() }
+}
+
+priv fn country_code_of(db: str, row: u64) -> u64 {
+    let at = row * INDEX_LINE + 4
+    decimal(db[at..at + 3])
+}
+
+priv fn record(db: str, row: u64) -> view str from { db } {
+    let at = row * INDEX_LINE + 8
+    let start = decimal(db[at..at + 6])
+    db[start..db.find_byte_in(start, db.len(), '\n')]
+}
+
+/// The row of a two-letter region id; `001` and anything unknown have none.
+priv fn find_region(db: str, id: str) -> Option<u64> {
+    if id.len() != 2 { return .None }
+    let table: [u8] = db
+    let a = id.byte(0)
+    let b = id.byte(1)
+    for row in 0..region_count(db) {
+        let at = row * INDEX_LINE
+        if table[at] == a && table[at + 1] == b && table[at + 2] == ' ' { return .Some(row) }
+    }
+    .None
+}
+
+/// The row of a calling code's main region; the others follow it.
+priv fn main_region(db: str, code: u64) -> Option<u64> {
+    let low: u64 = 0
+    let high = region_count(db)
+    while low < high {
+        let middle = (low + high) / 2
+        if country_code_of(db, middle) < code { low = middle + 1 } else { high = middle }
+    }
+    if low < region_count(db) && country_code_of(db, low) == code { .Some(low) } else { .None }
+}
+
+/// Part `k` of `text`, whose parts are separated by `separator`; blank if there are fewer.
+priv fn part(text: str, k: u64, separator: u8) -> view str from { text } {
+    let start = part_start(text, k, separator)
+    text[start..text.find_byte_in(start, text.len(), separator)]
+}
+
+priv fn part_start(text: str, k: u64, separator: u8) -> u64 {
+    let start: u64 = 0
+    for _ in 0..k { start = std.num.min(text.find_byte_in(start, text.len(), separator) + 1, text.len()) }
+    start
+}
+
+priv fn field(record: str, k: u64) -> view str from { record } { part(record, k, ';') }
+
+priv fn decimal(digits: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in digits { n = n * 10 + (c - '0').to_u64() }
+    n
+}

@@ -1,0 +1,28 @@
+namespace example
+
+/// Describes phone numbers: `blood run example.main -- "044 668 18 00" CH`. The region says where a
+/// number without a country calling code is dialled.
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let text = if args.len() > 0 { args[0] } else { "(650) 253-0000 ext. 12" }
+    let region_code = if args.len() > 0 { args.get_cloned(1) ?? "" } else { "US" }
+    let n = try { phonenumber.parse(text, region_code)? } catch {
+        error => {
+            std.sys.Stdio.eprintln("$text: ${std.text.show(error)}")
+            return 1
+        }
+    }
+    let kind = if n.kind() is .Some(kind) { std.text.show(kind) } else { "unknown" }
+    std.sys.Stdio.write_out("""
+        valid:         ${n.is_valid()}
+        possible:      ${std.text.show(n.possibility())}
+        region:        ${n.region_code() ?? "unknown"}
+        type:          $kind
+        E.164:         ${n.format(.E164)}
+        international: ${n.format(.International)}
+        national:      ${n.format(.National)}
+        RFC 3966:      ${n.format(.Rfc3966)}
+
+        """)?
+    0
+}

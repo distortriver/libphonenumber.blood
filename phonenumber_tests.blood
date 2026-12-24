@@ -1,0 +1,159 @@
+namespace phonenumber
+
+/// The row that this package would write for a region and a text; see oracle_tests.blood.
+priv fn describe(region_code: str, text: str) -> str {
+    let n = try { parse(text, region_code)? } catch { error => return std.text.show(error).replace("Error.", "") }
+    let number = n.national_significant_number()
+    let code = "+${n.country_code}"
+    assert n.format(.E164) == "$code$number"
+    let kind = match n.kind() {
+        .Some(.FixedLine) => "f"
+        .Some(.Mobile) => "m"
+        .Some(.FixedLineOrMobile) => "b"
+        .Some(.TollFree) => "t"
+        .Some(.PremiumRate) => "p"
+        .Some(.SharedCost) => "s"
+        .Some(.Voip) => "v"
+        .Some(.PersonalNumber) => "n"
+        .Some(.Pager) => "g"
+        .Some(.Uan) => "u"
+        .Some(.Voicemail) => "o"
+        .None => "-"
+    }
+    assert n.is_valid() == (kind != "-")
+    let possibility = match n.possibility() {
+        .Possible => "y"
+        .PossibleLocalOnly => "l"
+        .InvalidCountryCode => "c"
+        .TooShort => "s"
+        .InvalidLength => "i"
+        .TooLong => "g"
+    }
+    let home = n.region_code() ?? ""
+    let international = n.format(.International)
+    assert international.starts_with("$code ")
+    let grouped = international[code.len() + 1..].clone()
+    let national = n.format(.National)
+    if national == grouped { national = "" }
+    let rfc = n.format(.Rfc3966)
+    assert rfc.starts_with("tel:$code-")
+    let rfc_number = rfc[code.len() + 5..].clone()
+    if rfc_number == grouped.replace(" ", "-") { rfc_number = "" }
+    let row = "${n.country_code}|$number|${n.extension}|$kind$possibility|$home|$grouped|$national|$rfc_number"
+    row.trim_matches("|")
+}
+
+test "the Python port of libphonenumber gives the same answers" {
+    assert ORACLE_VERSION == METADATA_VERSION
+    let rows: u64 = 0
+    let wrong: str = ""
+    for row in ORACLE.split("\n") {
+        let bar = row.find("|")?
+        let next = row.find_from("|", bar + 1)?
+        let text = row[bar + 1..next].clone().replace("\\p", "|").replace("\\n", "\n")
+        let ours = describe(row[..bar], text)
+        if "${row[..next]}|$ours" != row { wrong.push("$row\n  here: $ours\n") }
+        rows += 1
+    }
+    if !wrong.is_empty() { std.test.fail_msg(wrong) }
+    assert rows > 4000
+}
+
+priv const ALL_KINDS: [Kind; 11] = [
+    .PremiumRate, .TollFree, .SharedCost, .Voip, .PersonalNumber, .Pager, .Uan, .Voicemail, .FixedLine, .Mobile,
+    .FixedLineOrMobile,
+]
+
+test "regions, calling codes and examples" {
+    let regions = region_codes()
+    assert regions.len() > 240 && regions.contains("US") && !regions.contains("001")
+    let codes = country_codes()
+    assert codes.contains(1) && codes.contains(800) && !codes.contains(2)
+    assert country_code_for("CH") == .Some(41) && country_code_for("ZZ") is .None && country_code_for("001") is .None
+    assert region_codes_for(44) == ["GB", "GG", "IM", "JE"]
+    assert region_codes_for(800) == ["001"] && region_codes_for(2).is_empty()
+    for code in regions {
+        for kind in ALL_KINDS {
+            let .Some(n) = example(code, kind) else { continue }
+            assert n.is_valid_for(code) && n.is_possible() && n.kind() is .Some(_)
+        }
+        assert example(code, .FixedLine) is .Some(_)
+    }
+    for code in codes {
+        if region_codes_for(code) == ["001"] {
+            assert example_non_geographic(code) is .Some(n) && n.is_valid_for("001")
+        }
+    }
+    assert example_non_geographic(41) is .None
+}
+
+test "symbols after a number are ignored" {
+    for text in ["+41 44 668 18 00 🅿", "+41 44 668 18 00Ⓜ", "+41 44 668 18 00 😀!"] {
+        assert parse(text, "")?.national_number == 446681800
+    }
+}
+
+test "arbitrary text and numbers never trap" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let regions = region_codes()
+    let pool: Vec<str> = [
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "٣", "４", "+", "＋", "00", "-", " ", "(", ")", "/", "x", "ext", ";",
+        ",", "#", "~", "*", ".", "tel:", ";phone-context=", ";isub=", ";ext=", "a", "Z", "é", "ı", "доб", "\u{301}", "😀", "\n",
+    ]
+    for _ in 0..500 {
+        let text: str = ""
+        if t.pick(8) == 0 {
+            text = t.utf8(300)
+        } else {
+            for _ in 0..t.pick(24) { text.push(pool[if t.bool() { t.pick(10) } else { t.pick(pool.len()) }]) }
+        }
+        let region_code = if t.pick(4) == 0 { t.utf8(3) } else { regions[t.pick(regions.len())].clone() }
+        if (try parse(text, region_code)).ok() is .Some(n) {
+            use_everything(n, region_code)
+            let _ = try n.match_text(text)
+        }
+        let _ = try match_texts(text, "+1 650 253 0000")
+    }
+    let codes: Vec<u64> = [0, 1, 7, 44, 800, 999, 1000, std.u64.MAX]
+    let nationals: Vec<u64> = [0, 1, 123456789, std.u64.MAX]
+    for code in codes {
+        for national in nationals {
+            use_everything(Number { country_code: code, national_number: national, leading_zeros: t.draw() }, "US")
+        }
+    }
+}
+
+priv fn use_everything(n: Number, region_code: str) {
+    for format in [Format.E164, Format.International, Format.National, Format.Rfc3966] {
+        assert !n.format(format).is_empty()
+    }
+    assert n.is_valid() == (n.kind() is .Some(_))
+    assert !n.is_valid_for(region_code) || n.is_valid()
+    assert !n.is_valid() || n.region_code() is .Some(_)
+    for kind in ALL_KINDS { assert n.is_possible() || !(n.possibility_for(kind) is .Possible) }
+    assert n.match_number(n) != .None
+}
+
+test "a valid number is read back from E.164" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let checked: u64 = 0
+    for code in region_codes() {
+        for kind in ALL_KINDS {
+            let .Some(like) = example(code, kind) else { continue }
+            // The example with some digits changed.
+            let digits = like.national_significant_number()
+            let text: str = "+${like.country_code}"
+            for i in 0..digits.len() {
+                if t.pick(3) == 0 { text.push_u64(t.pick(10)) } else { text.push(digits[i..i + 1]) }
+            }
+            let .Some(n) = (try parse(text, "")).ok() else { continue }
+            if n.is_valid() {
+                assert parse(n.format(.E164), "")? == n
+                assert parse(n.format(.International), "")? == n
+                assert parse(n.format(.Rfc3966), "")? == n
+                checked += 1
+            }
+        }
+    }
+    assert checked > 500
+}
