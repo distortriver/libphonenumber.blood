@@ -17,13 +17,15 @@ from phonenumbers.phonemetadata import PhoneMetadata
 DIGITS = {"wide": 0xFF10, "arabic": 0x660, "persian": 0x6F0, "devanagari": 0x966}
 KINDS = {0: "f", 1: "m", 2: "b", 3: "t", 4: "p", 5: "s", 6: "v", 7: "n", 8: "g", 9: "u", 10: "o", 99: "-"}
 POSSIBLE = {0: "y", 4: "l", 1: "c", 2: "s", 5: "i", 3: "g"}
+# Characters that would be invisible in the written file.
+ESCAPES = {"\n": "\\n", "|": "\\p", "\u200b": "\\z", "\u00a0": "\\h", "\u3000": "\\i"}
 ERRORS = ["InvalidCountryCode", "NotANumber", "TooShortAfterInternationalPrefix", "TooShort", "TooLong"]
 
 
 def answer(region, text):
     """The row for `text`, and the number if there is one."""
     assert "\\" not in text
-    row = [region, text.replace("\n", "\\n").replace("|", "\\p")]
+    row = [region, text.translate(str.maketrans(ESCAPES))]
     try:
         n = pn.parse(text, region or None)
     except pn.NumberParseException as error:
@@ -102,7 +104,8 @@ HEADER = """// Written by tools/oracle.py with the Python package phonenumbers {
 // The rows hold `region|text|error`, or `region|text|country code|national significant number|
 // extension|type and possibility|region of the number|international|national|RFC 3966`, where the
 // international form comes without its `+code `, a blank national form equals it, and a blank RFC 3966
-// form is that with hyphens for spaces. In the text, `\\n` is a line feed and `\\p` a bar.
+// form is that with hyphens for spaces. In the text, `\\n` is a line feed, `\\p` a bar, `\\z` U+200B,
+// `\\h` U+00A0 and `\\i` U+3000.
 namespace phonenumber
 
 priv const ORACLE_VERSION: str = "v{version}"

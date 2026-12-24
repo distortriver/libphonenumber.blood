@@ -51,6 +51,7 @@ test "the Python port of libphonenumber gives the same answers" {
         let bar = row.find("|")?
         let next = row.find_from("|", bar + 1)?
         let text = row[bar + 1..next].clone().replace("\\p", "|").replace("\\n", "\n")
+            .replace("\\z", "\u{200B}").replace("\\h", "\u{A0}").replace("\\i", "\u{3000}")
         let ours = describe(row[..bar], text)
         if "${row[..next]}|$ours" != row { wrong.push("$row\n  here: $ours\n") }
         rows += 1
