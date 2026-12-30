@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/distortriver/libphonenumber.blood/actions/workflows/ci.yml/badge.svg)](https://github.com/distortriver/libphonenumber.blood/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/tag/distortriver/libphonenumber.blood?label=release&color=dc1f3a)](https://github.com/distortriver/libphonenumber.blood/releases)
-[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-dc1f3a)](https://blood-lang.org)
+[![Blood 0.0.27](https://img.shields.io/badge/Blood-0.0.27-dc1f3a)](https://blood-lang.org)
 [![license](https://img.shields.io/github/license/distortriver/libphonenumber.blood?color=dc1f3a)](LICENSE)
 
 Parse, validate and format phone numbers of every country in [Blood](https://blood-lang.org). A port of Google's
@@ -16,7 +16,7 @@ Parse, validate and format phone numbers of every country in [Blood](https://blo
 
 ## Install
 
-You need Blood 0.0.25. In your project:
+You need Blood 0.0.27. In your project:
 
 ```sh
 blood pkg add github:distortriver/libphonenumber.blood@v0.1.0 --name phonenumber
